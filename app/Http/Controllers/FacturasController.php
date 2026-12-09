@@ -522,6 +522,72 @@ class FacturasController extends Controller
         }
     }
 
+    /**
+     * Convierte una factura de contado (cerrada) en una factura a crédito.
+     * - Crea el registro en `creditos` por el total de la factura (saldo = total).
+     * - Elimina (soft delete) las formas de pago de contado de la factura.
+     * - Marca la factura como es_credito = 1, credito_id, estado = 'credito'.
+     *
+     * Body: { fecha_limite?: 'Y-m-d' }  (por defecto: hoy + 30 días)
+     */
+    public function convertirACredito($id, Request $request)
+    {
+        $factura = Facturas::find($id);
+
+        if (!$factura) {
+            return response()->json(["estado" => 404, "mensaje" => "Factura no encontrada."], 200);
+        }
+        if (strtolower($factura->estado) === 'anulada') {
+            return response()->json(["estado" => 400, "mensaje" => "No se puede convertir una factura anulada."], 200);
+        }
+        if ($factura->es_credito || $factura->credito_id > 0) {
+            return response()->json(["estado" => 400, "mensaje" => "La factura ya es un crédito."], 200);
+        }
+
+        $total = round((float) $factura->total, 2);
+        $fechaLimite = $request->fecha_limite ?: now()->addDays(30)->format('Y-m-d');
+
+        $periodoActivo = Periodo::where('estado', 'Abierto')->first();
+        $idPeriodo = $periodoActivo ? $periodoActivo->id : -1;
+
+        try {
+            DB::beginTransaction();
+
+            $credito = Creditos::create([
+                'cliente_id' => $factura->cliente_id,
+                'fecha' => now()->format('Y-m-d H:i:s'),
+                'fecha_limite' => $fechaLimite,
+                'detalle' => $factura->observacion ?: "CREDITO - Factura #{$factura->id}",
+                'total' => $total,
+                'saldo' => $total,
+                'periodo_id' => $idPeriodo,
+            ]);
+
+            // Las formas de pago de contado ya no aplican: el cobro se controla por abonos.
+            FormaPagoFactura::where('factura_id', $factura->id)->delete();
+
+            $factura->es_credito = 1;
+            $factura->credito_id = $credito->id;
+            $factura->estado = 'credito';
+            $factura->save();
+
+            DB::commit();
+
+            Cache::forget('dashboard_resumen');
+            Cache::forget('dashboard_creditos_pendientes');
+
+            return response()->json([
+                "estado" => 200,
+                "mensaje" => "Factura #{$factura->id} convertida a crédito.",
+                "credito" => $credito
+            ], 200);
+        } catch (Exception $e) {
+            DB::rollBack();
+            \Log::error("Error convirtiendo factura #{$id} a crédito: " . $e->getMessage());
+            return response()->json(["estado" => 500, "mensaje" => "Error al convertir la factura a crédito: " . $e->getMessage()], 200);
+        }
+    }
+
     public function reporteDiario()
     {
         $reporteDiario = DB::select(' call reporteDiario();');

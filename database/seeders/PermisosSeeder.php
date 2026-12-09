@@ -59,6 +59,7 @@ class PermisosSeeder extends Seeder
             ['codigo' => 'facturacion.ver-historial', 'modulo' => 'facturacion', 'tipo' => 'accion', 'descripcion' => 'Ver historial de facturas'],
             ['codigo' => 'facturacion.ver-detalle', 'modulo' => 'facturacion', 'tipo' => 'accion', 'descripcion' => 'Ver detalle de una factura'],
             ['codigo' => 'facturas.editar-forma-pago', 'modulo' => 'facturacion', 'tipo' => 'accion', 'descripcion' => 'Editar forma de pago de facturas'],
+            ['codigo' => 'facturas.convertir-credito', 'modulo' => 'facturacion', 'tipo' => 'accion', 'descripcion' => 'Convertir factura de contado a crédito'],
 
             // CREDITOS (5)
             ['codigo' => 'creditos.ver', 'modulo' => 'creditos', 'tipo' => 'pantalla', 'descripcion' => 'Ver pantalla de créditos'],
@@ -184,6 +185,7 @@ class PermisosSeeder extends Seeder
         // ============================================
         $atencionExcluidos = [
             'facturacion.anular',
+            'facturas.convertir-credito',
             'creditos.anular',
             'retiros.eliminar',
             'usuarios.ver',
