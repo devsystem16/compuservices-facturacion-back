@@ -17,6 +17,8 @@ use Illuminate\Support\Facades\DB;
 use Exception;
 use App\Services\Sri\SriService;
 use App\Services\KardexService;
+use App\Services\FacturaService;
+use App\Services\FacturaException;
 use Illuminate\Support\Facades\Cache;
 
 class FacturasController extends Controller
@@ -182,7 +184,16 @@ class FacturasController extends Controller
      */
     public function update(Request $request, $id)
     {
-        return Facturas::find($id)->update($request->all());
+        // Solo se permite editar la observación. Cambios de productos, cliente, montos o
+        // formas de pago se hacen con POST api/facturas/{id}/sustituir.
+        $request->validate(['observacion' => 'nullable|string|max:255']);
+
+        $factura = Facturas::findOrFail($id);
+        return DB::table('facturas')->where('id', $factura->id)->update([
+            'observacion' => $request->input('observacion') ?? '',
+            'fecha' => DB::raw('`fecha`'), // evita ON UPDATE current_timestamp()
+            'updated_at' => now(),
+        ]) >= 0;
 
     }
 
@@ -200,7 +211,7 @@ class FacturasController extends Controller
     public function historiofacturas(Request $request, $limite)
     {
         $facturas = Facturas::with([
-            'cliente:id,nombres',
+            'cliente:id,nombres,cedula,telefono',
             'detalles.producto:id,nombre,codigo_barra',
             'formaPagoFactura.FormaPago:id,label',
             'credito.detallesCreditos.FormaPago:id,label'
@@ -221,6 +232,14 @@ class FacturasController extends Controller
                     'observacion' => $factura->observacion,
                     'estado' => $factura->estado,
                     'es_credito' => (bool) $factura->es_credito,
+                    'cliente_id' => $factura->cliente_id,
+                    'cedula' => $factura->cliente->cedula ?? null,
+                    'telefono' => $factura->cliente->telefono ?? null,
+                    'periodo_id' => $factura->periodo_id,
+                    'fecha_limite_credito' => $factura->credito->fecha_limite ?? null,
+                    'factura_origen_id' => $factura->factura_origen_id,
+                    'factura_sustituta_id' => $factura->factura_sustituta_id,
+                    'motivo_anulacion' => $factura->motivo_anulacion,
                     'detalles' => $factura->detalles->map(function ($detalle) {
                         return [
                             'id' => $detalle->id,
@@ -320,53 +339,47 @@ class FacturasController extends Controller
     {
         $factura = Facturas::findOrFail($request->idFactura);
 
-
-
-        if ($factura->estado == "Anulada") {
-            return ["codigo" => 203, "mensaje" => "Factura ya se encuentra anulada"];
+        try {
+            app(FacturaService::class)->anular($factura, $request->motivo ?: null);
+        } catch (FacturaException $e) {
+            return ["codigo" => 203, "mensaje" => $e->getMessage()];
+        } catch (Exception $e) {
+            \Log::error("Error anulando factura #{$factura->id}: " . $e->getMessage());
+            return ["codigo" => 500, "mensaje" => "Error al anular la factura."];
         }
 
-        if ($factura->es_credito == 1) {
-            // $credito = Creditos::findOrFail($factura->credito_id);
-            Creditos::findOrFail($factura->credito_id)->delete();
-        }
-
-
-        // if ($factura->estado  == "credito") {
-        //     return    ["codigo" => 203, "mensaje"   => "No se permite anular un Credito"];
-        // }
-
-        // if ($factura->estado  == "credito (PAGADO)") {
-        //     return    ["codigo" => 203, "mensaje"   => "No se permite anular un Credito Pagado"];
-        // }
-
-        $factura->estado = "Anulada";
-        $factura->save();
-
-
-
-        $detalles = Detalles::where("factura_id", $factura->id)->get();
-
-        foreach ($detalles as $detalle) {
-            // Registrar entrada en Kardex por anulación (actualiza stock automáticamente)
-            KardexService::registrarEntrada(
-                $detalle->producto_id,
-                $detalle->cantidad,
-                'Ventas',
-                "Anulación Factura #{$factura->id}",
-                "ANUL-FAC-{$factura->id}"
-            );
-        }
-
-        Cache::forget('dashboard_resumen');
-        Cache::forget('dashboard_stock_bajo_5');
         return ["codigo" => 200, "mensaje" => "Factura Anulada correctamente."];
+    }
+
+    /**
+     * POST api/facturas/{id}/sustituir
+     * Modifica una factura: anula la original y crea una nueva con la misma fecha y período.
+     * Body: igual a POST api/facturas (cabecera, detalle, formasPago) + motivo (+ usuario, bodega_id).
+     */
+    public function sustituir($id, Request $request)
+    {
+        try {
+            $nueva = app(FacturaService::class)->sustituir((int) $id, $request->only([
+                'cabecera', 'detalle', 'formasPago', 'motivo', 'usuario', 'bodega_id',
+            ]));
+
+            return response()->json([
+                "estado" => 200,
+                "Message" => "Factura #{$id} modificada. Nueva factura #{$nueva->id}.",
+                "factura" => $nueva,
+            ], 200);
+        } catch (FacturaException $e) {
+            return response()->json(["estado" => $e->getCode() ?: 400, "Message" => $e->getMessage(), "factura" => []], 200);
+        } catch (Exception $e) {
+            \Log::error("Error sustituyendo factura #{$id}: " . $e->getMessage());
+            return response()->json(["estado" => 500, "Message" => "Ocurrió un error en el servidor.", "factura" => []], 200);
+        }
     }
 
     public function historiofacturasFilter(Request $request)
     {
         $facturas = Facturas::with([
-            'cliente:id,nombres,cedula',
+            'cliente:id,nombres,cedula,telefono',
             'detalles.producto:id,nombre,codigo_barra',
             'formaPagoFactura.FormaPago:id,label',
             'credito.detallesCreditos.FormaPago:id,label'
@@ -399,6 +412,14 @@ class FacturasController extends Controller
                     'observacion' => $factura->observacion,
                     'estado' => $factura->estado,
                     'es_credito' => (bool) $factura->es_credito,
+                    'cliente_id' => $factura->cliente_id,
+                    'cedula' => $factura->cliente->cedula ?? null,
+                    'telefono' => $factura->cliente->telefono ?? null,
+                    'periodo_id' => $factura->periodo_id,
+                    'fecha_limite_credito' => $factura->credito->fecha_limite ?? null,
+                    'factura_origen_id' => $factura->factura_origen_id,
+                    'factura_sustituta_id' => $factura->factura_sustituta_id,
+                    'motivo_anulacion' => $factura->motivo_anulacion,
                     'detalles' => $factura->detalles->map(function ($detalle) {
                         return [
                             'id' => $detalle->id,

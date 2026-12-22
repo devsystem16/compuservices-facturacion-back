@@ -75,6 +75,7 @@ Route::post('/reporte/historicofacturas-filter', [FacturasController::class, 'hi
 Route::post('/facturas/anulacion/nota-credito', [FacturasController::class, 'anularFactura']);
 Route::put('/facturas/{id}/formas-pago', [FacturasController::class, 'actualizarFormasPago']);
 Route::post('/facturas/{id}/convertir-credito', [FacturasController::class, 'convertirACredito']);
+Route::post('/facturas/{id}/sustituir', [FacturasController::class, 'sustituir']);
 
 
 Route::post('/creditos/abonar', [CreditosController::class, 'abonar']);

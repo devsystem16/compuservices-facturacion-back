@@ -13,7 +13,10 @@ class Facturas extends Model
 
     protected $table = 'facturas';
     protected $dates = ['deleted_at'];
-    protected $fillable = ['cliente_id', 'fecha', 'subtotal', 'iva', 'total', 'observacion', 'estado', 'es_credito', 'credito_id', 'periodo_id'];
+    protected $fillable = ['cliente_id', 'fecha', 'subtotal', 'iva', 'total', 'observacion', 'estado', 'es_credito', 'credito_id', 'periodo_id', 'factura_origen_id', 'factura_sustituta_id', 'motivo_anulacion', 'fecha_anulacion'];
+
+    /** Días hacia atrás en los que una factura todavía se puede modificar (sustituir). */
+    public const DIAS_MAX_MODIFICACION = 30;
 
     public function detalles()
     {

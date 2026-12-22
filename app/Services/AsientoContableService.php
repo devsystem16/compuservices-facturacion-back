@@ -251,7 +251,7 @@ class AsientoContableService
      * Generar asiento por anulación de factura.
      * Reversa el asiento original.
      */
-    public function desdeAnulacionFactura($factura, $usuarioId = null): AsientoContable
+    public function desdeAnulacionFactura($factura, $usuarioId = null, $fecha = null): AsientoContable
     {
         $caja = CuentaContable::where('codigo', '1.1.01')->first();
         $cxc = CuentaContable::where('codigo', '1.1.03')->first();
@@ -285,7 +285,7 @@ class AsientoContableService
         }
 
         return $this->crearAsiento([
-            'fecha' => now()->toDateString(),
+            'fecha' => $fecha ?? now()->toDateString(),
             'descripcion' => 'Anulación - Factura #' . $factura->id,
             'tipo' => 'anulacion',
             'referencia_tipo' => 'factura',
